@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -15,6 +15,7 @@
       </label>
       <button>Make it</button>
     </form>
+    <div id="trips"></div>
     <!-- <script> -->
     <!--   fetch('/message') -->
     <!--     .then((resp) => resp.text()) -->
@@ -23,5 +24,20 @@
     <!--       h1.textContent = text; -->
     <!--     }); -->
     <!-- </script> -->
+    <script>
+      const existing = window.localStorage.getItem('trips');
+      if (existing) {
+        fetch(
+          `/trips?${existing
+            .split(',')
+            .map((t) => `id=${t}`)
+            .join('&')}`,
+        )
+          .then((response) => response.text())
+          .then((text) => {
+            document.getElementById('trips').innerHTML = text;
+          });
+      }
+    </script>
   </body>
 </html>
