@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { nanoid } from 'nanoid';
 
-import { TripData, Participant, Expense, Settlement } from './models';
+import { TripData, Participant, Expense, ExpenseSplit, Settlement } from './models';
 
 export { Trip } from './models';
 
@@ -85,12 +85,24 @@ export default {
       }
 
       const participants = await stub.getParticipants();
-
       const splitType = form.get('split_type') as string | null;
-      const splitWith =
-        splitType === 'custom' ? form.getAll('split_with').map((v) => parseInt(v as string, 10)) : participants.map((p) => p.id); // "everyone" default
 
-      await stub.addExpense(description, amount_cents, paid_by, splitWith);
+      let splits: ExpenseSplit[];
+      if (splitType === 'custom') {
+        splits = participants
+          .map((p) => ({ participant_id: p.id, share_cents: Math.round(parseFloat((form.get(`share_${p.id}`) as string) || '0') * 100) }))
+          .filter((s) => s.share_cents > 0);
+      } else if (splitType === 'some') {
+        const selected = form.getAll('split_with').map((v) => parseInt(v as string, 10));
+        const share_cents = Math.round(amount_cents / selected.length);
+        splits = selected.map((id) => ({ participant_id: id, share_cents }));
+      } else {
+        // everyone (default)
+        const share_cents = Math.round(amount_cents / participants.length);
+        splits = participants.map((p) => ({ participant_id: p.id, share_cents }));
+      }
+
+      await stub.addExpense(description, amount_cents, paid_by, splits);
       const [recentExpenses, settlements] = await Promise.all([stub.getRecentExpenses(3), stub.getSettlements()]);
 
       // Reset the add expense form (OOB) so it's clear for the next entry
@@ -227,6 +239,10 @@ function renderAddExpenseSection(tripId: string, participants: Participant[], oo
     .map((p) => `<label><input type="checkbox" name="split_with" value="${p.id}" checked> ${p.name}</label>`)
     .join('');
 
+  const shareInputs = participants
+    .map((p) => `<label>${p.name}<input type="number" name="share_${p.id}" step="0.01" min="0" placeholder="0.00"></label>`)
+    .join('');
+
   return `<section id="add-expense"${oobAttr}>
   <h2>Add expense</h2>
   <form hx-post="/trips/${tripId}/expenses" hx-target="#recent-expenses" hx-swap="outerHTML" id="add-expense-form">
@@ -239,10 +255,15 @@ function renderAddExpenseSection(tripId: string, participants: Participant[], oo
       <legend>Split with</legend>
       <div class="split-type">
         <label><input type="radio" name="split_type" value="everyone" checked> Everyone</label>
-        <label><input type="radio" name="split_type" value="custom"> Custom</label>
+        <label><input type="radio" name="split_type" value="some"> Some people</label>
+        <label><input type="radio" name="split_type" value="custom"> Custom amounts</label>
       </div>
-      <div class="custom-participants">
+      <div class="some-participants">
         ${splitCheckboxes}
+      </div>
+      <div class="custom-amounts">
+        ${shareInputs}
+        <p class="share-total">0.00 / 0.00</p>
       </div>
     </fieldset>
     <button type="submit">Add</button>
@@ -254,7 +275,7 @@ function renderRecentExpensesSection(tripId: string, expenses: Expense[], partic
   const byId = new Map(participants.map((p) => [p.id, p.name]));
   const items = expenses
     .map((e) => {
-      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
+      const splitNames = e.splits.map((s) => byId.get(s.participant_id) ?? '?').join(', ');
       return `<li><div>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'}</div><div class="participants-bar">${splitNames}</div></li>`;
     })
     .join('');
@@ -291,9 +312,13 @@ function renderAllExpensesSection(tripId: string, expenses: Expense[], participa
   const byId = new Map(participants.map((p) => [p.id, p.name]));
   const items = expenses
     .map((e) => {
-      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
+      const isCustom = e.splits.length > 0 && e.splits.some((s) => s.share_cents !== e.splits[0].share_cents);
+      const splitDetail = isCustom
+        ? e.splits.map((s) => `${byId.get(s.participant_id) ?? '?'} ${formatCents(s.share_cents)}`).join(', ')
+        : e.splits.map((s) => byId.get(s.participant_id) ?? '?').join(', ');
+
       return `<li>
-        <span>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</span>
+        <span><div>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'}</div><div class="participants-bar">${splitDetail}</div></span>
         <button class="delete-btn" hx-delete="/trips/${tripId}/expenses/${e.id}" hx-target="#all-expenses" hx-swap="outerHTML" hx-confirm="Delete this expense?">Delete</button>
       </li>`;
     })

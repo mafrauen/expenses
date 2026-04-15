@@ -37,3 +37,22 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('htmx:afterSwap', (e) => {
   if (e.detail.target.id === 'recent-expenses') restorePaidBy();
 });
+
+// ---- Custom split running total
+
+function updateShareTotal(form) {
+  const shareInputs = form.querySelectorAll('input[name^="share_"]');
+  if (!shareInputs.length) return;
+  const total = Array.from(shareInputs).reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
+  const amount = parseFloat(form.querySelector('input[name="amount"]')?.value) || 0;
+  const display = form.querySelector('.share-total');
+  if (!display) return;
+  display.textContent = `${total.toFixed(2)} / ${amount.toFixed(2)}`;
+  display.classList.toggle('match', amount > 0 && Math.abs(total - amount) < 0.01);
+}
+
+document.addEventListener('input', (e) => {
+  if (e.target.name?.startsWith('share_') || e.target.name === 'amount') {
+    updateShareTotal(e.target.closest('form'));
+  }
+});

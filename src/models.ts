@@ -13,12 +13,17 @@ export interface Participant {
   name: string;
 }
 
+export interface ExpenseSplit {
+  participant_id: number;
+  share_cents: number;
+}
+
 export interface Expense {
   id: number;
   description: string;
   amount_cents: number;
   paid_by: number; // participant id
-  splits: number[]; // participant ids
+  splits: ExpenseSplit[];
   created_at: number;
 }
 
@@ -67,6 +72,13 @@ export class Trip extends DurableObject {
         PRIMARY KEY (expense_id, participant_id)
       );
     `);
+
+    // Migration: add share_cents if it doesn't exist yet
+    try {
+      this.sql.exec(`ALTER TABLE expense_splits ADD COLUMN share_cents INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      // Column already exists
+    }
   }
 
   // ---- Trip ----
@@ -74,26 +86,6 @@ export class Trip extends DurableObject {
   initTrip(id: string, name: string): TripData {
     this.sql.exec(`INSERT OR IGNORE INTO trip (id, name) VALUES (?, ?)`, id, name);
     return this.sql.exec(`SELECT id, name, created_at FROM trip LIMIT 1`).one() as unknown as TripData;
-  }
-
-  getRecentExpenses(limit: number): Expense[] {
-    const rows = this.sql
-      .exec(
-        `SELECT id, description, amount_cents, paid_by, created_at
-         FROM expenses
-         ORDER BY created_at DESC
-         LIMIT ?`,
-        limit,
-      )
-      .toArray() as unknown as Omit<Expense, 'splits'>[];
-
-    return rows.map((expense) => {
-      const splits = this.sql
-        .exec(`SELECT participant_id FROM expense_splits WHERE expense_id = ?`, expense.id)
-        .toArray()
-        .map((r) => (r as { participant_id: number }).participant_id);
-      return { ...expense, splits };
-    });
   }
 
   getTrip(): TripData | null {
@@ -123,7 +115,7 @@ export class Trip extends DurableObject {
 
   // ---- Expenses ----
 
-  addExpense(description: string, amount_cents: number, paid_by: number, split_with: number[]): Expense {
+  addExpense(description: string, amount_cents: number, paid_by: number, splits: ExpenseSplit[]): Expense {
     const row = this.sql
       .exec(
         `INSERT INTO expenses (description, amount_cents, paid_by)
@@ -135,11 +127,16 @@ export class Trip extends DurableObject {
       )
       .one() as unknown as Omit<Expense, 'splits'>;
 
-    for (const participantId of split_with) {
-      this.sql.exec(`INSERT INTO expense_splits (expense_id, participant_id) VALUES (?, ?)`, row.id, participantId);
+    for (const split of splits) {
+      this.sql.exec(
+        `INSERT INTO expense_splits (expense_id, participant_id, share_cents) VALUES (?, ?, ?)`,
+        row.id,
+        split.participant_id,
+        split.share_cents,
+      );
     }
 
-    return { ...row, splits: split_with };
+    return { ...row, splits };
   }
 
   deleteExpense(id: number): void {
@@ -147,22 +144,35 @@ export class Trip extends DurableObject {
     this.sql.exec(`DELETE FROM expenses WHERE id = ?`, id);
   }
 
+  private fetchSplits(expenseId: number, expenseAmountCents: number): ExpenseSplit[] {
+    const rows = this.sql
+      .exec(`SELECT participant_id, share_cents FROM expense_splits WHERE expense_id = ?`, expenseId)
+      .toArray() as unknown as ExpenseSplit[];
+
+    // Backfill equal shares for legacy rows that predate share_cents
+    const hasLegacyRows = rows.some((r) => r.share_cents === 0);
+    if (hasLegacyRows) {
+      const equalShare = Math.round(expenseAmountCents / rows.length);
+      return rows.map((r) => ({ ...r, share_cents: equalShare }));
+    }
+
+    return rows;
+  }
+
   getExpenses(): Expense[] {
     const rows = this.sql
-      .exec(
-        `SELECT id, description, amount_cents, paid_by, created_at
-         FROM expenses
-         ORDER BY created_at DESC`,
-      )
+      .exec(`SELECT id, description, amount_cents, paid_by, created_at FROM expenses ORDER BY created_at DESC`)
       .toArray() as unknown as Omit<Expense, 'splits'>[];
 
-    return rows.map((expense) => {
-      const splits = this.sql
-        .exec(`SELECT participant_id FROM expense_splits WHERE expense_id = ?`, expense.id)
-        .toArray()
-        .map((r) => (r as { participant_id: number }).participant_id);
-      return { ...expense, splits };
-    });
+    return rows.map((expense) => ({ ...expense, splits: this.fetchSplits(expense.id, expense.amount_cents) }));
+  }
+
+  getRecentExpenses(limit: number): Expense[] {
+    const rows = this.sql
+      .exec(`SELECT id, description, amount_cents, paid_by, created_at FROM expenses ORDER BY created_at DESC LIMIT ?`, limit)
+      .toArray() as unknown as Omit<Expense, 'splits'>[];
+
+    return rows.map((expense) => ({ ...expense, splits: this.fetchSplits(expense.id, expense.amount_cents) }));
   }
 
   // ---- Settlement ----
@@ -176,11 +186,9 @@ export class Trip extends DurableObject {
 
     for (const expense of expenses) {
       if (expense.splits.length === 0) continue;
-      const share = Math.round(expense.amount_cents / expense.splits.length);
-
       balance.set(expense.paid_by, (balance.get(expense.paid_by) ?? 0) + expense.amount_cents);
-      for (const id of expense.splits) {
-        balance.set(id, (balance.get(id) ?? 0) - share);
+      for (const split of expense.splits) {
+        balance.set(split.participant_id, (balance.get(split.participant_id) ?? 0) - split.share_cents);
       }
     }
 
