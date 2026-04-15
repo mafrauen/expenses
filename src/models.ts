@@ -142,6 +142,11 @@ export class Trip extends DurableObject {
     return { ...row, splits: split_with };
   }
 
+  deleteExpense(id: number): void {
+    this.sql.exec(`DELETE FROM expense_splits WHERE expense_id = ?`, id);
+    this.sql.exec(`DELETE FROM expenses WHERE id = ?`, id);
+  }
+
   getExpenses(): Expense[] {
     const rows = this.sql
       .exec(

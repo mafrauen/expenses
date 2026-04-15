@@ -101,6 +101,16 @@ export default {
       );
     }
 
+    // DELETE /trips/:id/expenses/:expenseId
+    const expenseMatch = subpath.match(/^\/expenses\/(\d+)$/);
+    if (method === 'DELETE' && expenseMatch) {
+      const expenseId = parseInt(expenseMatch[1], 10);
+      const participants = await stub.getParticipants();
+      await stub.deleteExpense(expenseId);
+      const expenses = await stub.getExpenses();
+      return html(renderAllExpensesSection(tripId, expenses, participants));
+    }
+
     // GET /trips/:id/participants — participants management page
     if (method === 'GET' && subpath === '/participants') {
       const participants = await stub.getParticipants();
@@ -219,7 +229,7 @@ function renderAddExpenseSection(tripId: string, participants: Participant[], oo
 
   return `<section id="add-expense"${oobAttr}>
   <h2>Add expense</h2>
-  <form hx-post="/trips/${tripId}/expenses" hx-target="#recent-expenses" hx-swap="outerHTML">
+  <form hx-post="/trips/${tripId}/expenses" hx-target="#recent-expenses" hx-swap="outerHTML" id="add-expense-form">
     <label>Who paid?
       <select name="paid_by">${payerOptions}</select>
     </label>
@@ -245,18 +255,17 @@ function renderRecentExpensesSection(tripId: string, expenses: Expense[], partic
   const items = expenses
     .map((e) => {
       const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
-      return `<li>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</li>`;
+      return `<li><div>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'}</div><div class="participants-bar">${splitNames}</div></li>`;
     })
     .join('');
 
-  return (
-    items &&
-    `<section id="recent-expenses">
+  const viewAllLink = `<a class="view-all" href="/trips/${tripId}/expenses">View all →</a>`;
+
+  return `<section id="recent-expenses">
   <h2>Recent expenses</h2>
   <ul>${items || '<li class="empty">No expenses yet</li>'}</ul>
-  <a class="view-all" href="/trips/${tripId}/expenses">View all →</a>
-</section>`
-  );
+  ${items && viewAllLink}
+</section>`;
 }
 
 function renderParticipantsBar(tripId: string, participants: Participant[]): string {
@@ -270,22 +279,29 @@ function renderParticipantsBar(tripId: string, participants: Participant[]): str
 // ---- All expenses page ----
 
 function renderAllExpensesPage(tripId: string, trip: TripData, participants: Participant[], expenses: Expense[]): string {
-  const byId = new Map(participants.map((p) => [p.id, p.name]));
-  const items = expenses
-    .map((e) => {
-      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
-      return `<li>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</li>`;
-    })
-    .join('');
-
   return pageShell(
     `${trip.name} · Expenses`,
     `<a class="back-link" href="/trips/${tripId}">← ${trip.name}</a>
   <h1>All expenses</h1>
-  <section>
-    <ul>${items || '<li class="empty">No expenses yet</li>'}</ul>
-  </section>`,
+  ${renderAllExpensesSection(tripId, expenses, participants)}`,
   );
+}
+
+function renderAllExpensesSection(tripId: string, expenses: Expense[], participants: Participant[]): string {
+  const byId = new Map(participants.map((p) => [p.id, p.name]));
+  const items = expenses
+    .map((e) => {
+      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
+      return `<li>
+        <span>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</span>
+        <button class="delete-btn" hx-delete="/trips/${tripId}/expenses/${e.id}" hx-target="#all-expenses" hx-swap="outerHTML" hx-confirm="Delete this expense?">Delete</button>
+      </li>`;
+    })
+    .join('');
+
+  return `<section id="all-expenses">
+  <ul>${items || '<li class="empty">No expenses yet</li>'}</ul>
+</section>`;
 }
 
 // ---- Participants edit page ----
