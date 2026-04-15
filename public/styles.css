@@ -1,0 +1,262 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: #111;
+  background: #f5f5f5;
+  margin: 0;
+  padding: 1rem;
+}
+
+/* Center and constrain on larger screens */
+body > * {
+  max-width: 36rem;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (min-width: 640px) {
+  body {
+    padding: 2rem;
+  }
+}
+
+h1 {
+  font-size: 1.5rem;
+  /* margin: 0 0 1.5rem; */
+  /* text-align: center; */
+}
+
+h2 {
+  font-size: 1.1rem;
+  /* margin: 0 0 0.75rem; */
+  /* text-align: center; */
+}
+
+/* ---- Sections ---- */
+
+section {
+  background: #fff;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+/* ---- Lists ---- */
+
+ul {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #eee;
+}
+
+li:last-child {
+  border-bottom: none;
+}
+
+/* ---- Forms ---- */
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+select {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 0.5rem;
+  background: #fff;
+  appearance: none;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+/* ---- Fieldset (split with) ---- */
+
+fieldset {
+  border: 1px solid #eee;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  margin: 0;
+}
+
+legend {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #555;
+  padding: 0 0.25rem;
+}
+
+/* Split type radio toggle */
+.split-type {
+  display: flex;
+  gap: 1rem;
+}
+
+.split-type label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 1rem;
+  font-weight: normal;
+  color: #111;
+}
+
+/* Hide custom participants unless "custom" is selected */
+.custom-participants {
+  display: none;
+  margin-top: 0.75rem;
+}
+
+.split-options:has(input[value="custom"]:checked) .custom-participants {
+  display: block;
+}
+
+.custom-participants label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
+  font-size: 1rem;
+}
+
+.custom-participants input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+}
+
+/* ---- Buttons ---- */
+
+button {
+  width: 100%;
+  padding: 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  background: #3b82f6;
+  border: none;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+button:active {
+  background: #2563eb;
+}
+
+/* ---- Index page ---- */
+
+/* label wraps "Trip Name:" + input on the index page */
+form > label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #555;
+}
+
+.trips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trips li a {
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem 1rem;
+  background: #fff;
+  border-radius: 0.5rem;
+  margin-bottom: 0.5rem;
+  text-decoration: none;
+  color: #111;
+  border: 1px solid #eee;
+}
+
+.trips li a:active {
+  background: #f0f0f0;
+}
+
+.trip-name {
+  font-weight: 500;
+}
+
+.trip-participants {
+  font-size: 0.85rem;
+  color: #666;
+  margin-top: 0.125rem;
+}
+
+/* ---- Participants bar ---- */
+
+.participants-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+  color: #666;
+  /* margin: 0 0 1rem; */
+  /* padding: 0 0.25rem; */
+}
+
+.participants-bar a {
+  color: #3b82f6;
+  text-decoration: none;
+  flex-shrink: 0;
+  margin-left: 1rem;
+}
+
+/* ---- Back link / navigation ---- */
+
+.back-link {
+  display: block;
+  font-size: 0.9rem;
+  color: #3b82f6;
+  text-decoration: none;
+  margin-bottom: 1rem;
+}
+
+/* ---- View all link ---- */
+
+.view-all {
+  display: inline-block;
+  font-size: 0.9rem;
+  color: #3b82f6;
+  text-decoration: none;
+  margin-top: 0.25rem;
+}
+
+/* ---- Empty states ---- */
+
+.empty {
+  color: #999;
+  font-style: italic;
+  border-bottom: none;
+}
+
+/* ---- Settlements ---- */
+
+#settlements li {
+  display: flex;
+  justify-content: space-between;
+}

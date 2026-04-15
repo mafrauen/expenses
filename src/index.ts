@@ -5,6 +5,8 @@ import { TripData, Participant, Expense, Settlement } from './models';
 
 export { Trip } from './models';
 
+const PARTICIPANT_PREVIEW_COUNT = 3;
+
 // ---- Worker ----
 
 function getTripStub(env: Env, tripId: string) {
@@ -14,7 +16,8 @@ function getTripStub(env: Env, tripId: string) {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const { method, pathname } = { method: request.method, pathname: url.pathname };
+    const method = request.method;
+    const pathname = url.pathname;
 
     // POST /trips — create a new trip
     if (method === 'POST' && pathname === '/trips') {
@@ -29,14 +32,16 @@ export default {
       return Response.redirect(new URL(`/trips/${tripId}`, url).toString(), 303);
     }
 
+    // GET /trips — trip list partial for index page
     if (method === 'GET' && pathname === '/trips') {
       const tripIds = url.searchParams.getAll('id');
-      const trips = await Promise.all(tripIds.map((id) => getTripStub(env, id).getTrip()));
-      return html(renderTripList(trips.filter((t) => !!t)));
+      const stubs = tripIds.map((id) => getTripStub(env, id));
+      const summaries = await Promise.all(stubs.map((s) => s.getTripSummary(PARTICIPANT_PREVIEW_COUNT)));
+      return html(renderTripList(summaries.filter((s) => !!s.trip)));
     }
 
-    // All other routes are under /trips/:id
-    const match = pathname.match(/^\/trips\/([\w-]+)(\/[^/]+)?$/);
+    // All other routes are under /trips/:id[/subpath]
+    const match = pathname.match(/^\/trips\/([\w-]+)((?:\/[^?]+)?)$/);
     if (!match) return new Response('Not found', { status: 404 });
 
     const tripId = match[1];
@@ -46,32 +51,28 @@ export default {
     const trip = await stub.getTrip();
     if (!trip) return new Response('Trip not found', { status: 404 });
 
-    // GET /trips/:id — full page
+    // GET /trips/:id — main trip page
     if (method === 'GET' && subpath === '') {
-      const [participants, expenses] = await Promise.all([stub.getParticipants(), stub.getExpenses()]);
-      const settlements = await stub.getSettlements();
-      return html(renderTripPage(tripId, trip, participants, expenses, settlements));
+      const [participants, recentExpenses, settlements] = await Promise.all([
+        stub.getParticipants(),
+        stub.getRecentExpenses(3),
+        stub.getSettlements(),
+      ]);
+      return html(renderTripPage(tripId, trip, participants, recentExpenses, settlements));
     }
 
-    // POST /trips/:id/participants — add a participant, return updated section
-    if (method === 'POST' && subpath === '/participants') {
-      const form = await request.formData();
-      const name = (form.get('name') as string | null)?.trim();
-      if (!name) return new Response('Name required', { status: 400 });
-
-      await stub.addParticipant(name);
+    // GET /trips/:id/expenses — all expenses page
+    if (method === 'GET' && subpath === '/expenses') {
       const [participants, expenses] = await Promise.all([stub.getParticipants(), stub.getExpenses()]);
-      return html(renderParticipantsSection(tripId, participants) + renderExpensesSection(tripId, expenses, participants, true));
+      return html(renderAllExpensesPage(tripId, trip, participants, expenses));
     }
 
-    // POST /trips/:id/expenses — add an expense, return updated section + OOB settlements
+    // POST /trips/:id/expenses — add expense
     if (method === 'POST' && subpath === '/expenses') {
       const form = await request.formData();
       const description = (form.get('description') as string | null)?.trim();
       const amountStr = form.get('amount') as string | null;
       const paidByStr = form.get('paid_by') as string | null;
-      const splitWith = form.getAll('split_with').map((v) => parseInt(v as string, 10));
-
       if (!description || !amountStr || !paidByStr) {
         return new Response('Missing required fields', { status: 400 });
       }
@@ -84,14 +85,40 @@ export default {
       }
 
       const participants = await stub.getParticipants();
-      await stub.addExpense(description, amount_cents, paid_by, splitWith);
-      const [expenses, settlements] = await Promise.all([stub.getExpenses(), stub.getSettlements()]);
 
-      // Return the expenses section as the primary swap target, plus settlements OOB
-      return html(renderExpensesSection(tripId, expenses, participants) + renderSettlementsSection(settlements, participants, true));
+      const splitType = form.get('split_type') as string | null;
+      const splitWith =
+        splitType === 'custom' ? form.getAll('split_with').map((v) => parseInt(v as string, 10)) : participants.map((p) => p.id); // "everyone" default
+
+      await stub.addExpense(description, amount_cents, paid_by, splitWith);
+      const [recentExpenses, settlements] = await Promise.all([stub.getRecentExpenses(3), stub.getSettlements()]);
+
+      // Reset the add expense form (OOB) so it's clear for the next entry
+      return html(
+        renderRecentExpensesSection(tripId, recentExpenses, participants) +
+          renderSettlementsSection(settlements, participants, true) +
+          renderAddExpenseSection(tripId, participants, true),
+      );
     }
 
-    // GET /trips/:id/settlements — fetch settlements partial (e.g. for manual refresh)
+    // GET /trips/:id/participants — participants management page
+    if (method === 'GET' && subpath === '/participants') {
+      const participants = await stub.getParticipants();
+      return html(renderParticipantsEditPage(tripId, trip, participants));
+    }
+
+    // POST /trips/:id/participants — add a participant (called from edit page)
+    if (method === 'POST' && subpath === '/participants') {
+      const form = await request.formData();
+      const name = (form.get('name') as string | null)?.trim();
+      if (!name) return new Response('Name required', { status: 400 });
+
+      await stub.addParticipant(name);
+      const participants = await stub.getParticipants();
+      return html(renderParticipantsEditSection(tripId, participants));
+    }
+
+    // GET /trips/:id/settlements — settlements partial
     if (method === 'GET' && subpath === '/settlements') {
       const [participants, settlements] = await Promise.all([stub.getParticipants(), stub.getSettlements()]);
       return html(renderSettlementsSection(settlements, participants, false));
@@ -111,97 +138,188 @@ function formatCents(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-function renderTripList(trips: TripData[]) {
-  const tripItems = trips
-    .map((trip) => {
-      return `<li><a href="/trips/${trip.id}">${trip.name}</a></li>`;
-    })
-    .join('');
-  return `<ul class="trips">${tripItems}</ul>`;
-}
-
-function renderTripPage(
-  tripId: string,
-  trip: TripData,
-  participants: Participant[],
-  expenses: Expense[],
-  settlements: Settlement[],
-): string {
+function pageShell(title: string, body: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${trip.name}</title>
+  <title>${title}</title>
+  <link rel="stylesheet" href="/styles.css">
   <script src="https://unpkg.com/htmx.org@2/dist/htmx.min.js"></script>
   <script src="/trip.js"></script>
 </head>
 <body>
-  <h1>${trip.name}</h1>
-  ${renderParticipantsSection(tripId, participants)}
-  ${renderExpensesSection(tripId, expenses, participants)}
-  ${renderSettlementsSection(settlements, participants, false)}
+  ${body}
 </body>
 </html>`;
 }
 
-function renderParticipantsSection(tripId: string, participants: Participant[]): string {
-  const items = participants.map((p) => `<li>${p.name}</li>`).join('');
+// ---- Trip list (index page partial) ----
 
-  return `<section id="participants">
-  <h2>People</h2>
-  <ul>${items}</ul>
-  <form hx-post="/trips/${tripId}/participants" hx-target="#participants" hx-swap="outerHTML">
-    <input name="name" placeholder="Name" required>
-    <button type="submit">Add person</button>
-  </form>
-</section>`;
-}
-
-function renderExpensesSection(tripId: string, expenses: Expense[], participants: Participant[], oob = false): string {
-  const byId = new Map(participants.map((p) => [p.id, p.name]));
-
-  const items = expenses
-    .map((e) => {
-      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
-      return `<li>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split with: ${splitNames})</li>`;
+function renderTripList(summaries: { trip: TripData | null; participantPreview: string[]; participantCount: number }[]) {
+  const tripItems = summaries
+    .filter((s) => !!s.trip)
+    .map(({ trip, participantPreview, participantCount }) => {
+      let preview = '';
+      if (participantPreview.length > 0) {
+        const participants = participantPreview.join(', ');
+        const extras = participantCount - PARTICIPANT_PREVIEW_COUNT;
+        const extraText = extras > 0 ? ` and ${extras} more` : '';
+        preview = `<span class="trip-participants">${participants}${extraText}</span>`;
+      }
+      return `<li><a href="/trips/${trip!.id}"><span class="trip-name">${trip!.name}</span>${preview}</a></li>`;
     })
     .join('');
 
+  return `<ul class="trips">${tripItems}</ul>
+  ${renderTripForm()}`;
+}
+
+function renderTripForm() {
+  return `<div id="new-trip-form" hx-swap-oob="true">
+  <h2>Create a new trip</h2>
+  <form action="/trips" method="POST">
+    <label>
+      Trip Name:
+      <input name="name" type="text" placeholder="Best weekend ever" />
+    </label>
+    <button>Make it</button>
+  </form>
+</div>`;
+}
+
+// ---- Main trip page ----
+
+function renderTripPage(
+  tripId: string,
+  trip: TripData,
+  participants: Participant[],
+  recentExpenses: Expense[],
+  settlements: Settlement[],
+): string {
+  return pageShell(
+    trip.name,
+    `<a class="back-link" href="/">← All trips</a>
+  <h1>${trip.name}</h1>
+  ${participants.length ? renderRecentExpensesSection(tripId, recentExpenses, participants) : ''}
+  ${participants.length ? renderAddExpenseSection(tripId, participants, false) : ''}
+  ${participants.length ? renderSettlementsSection(settlements, participants, false) : ''}
+  ${renderParticipantsBar(tripId, participants)}
+  `,
+  );
+}
+
+function renderAddExpenseSection(tripId: string, participants: Participant[], oob: boolean): string {
+  const oobAttr = oob ? ' hx-swap-oob="true"' : '';
   const payerOptions = participants.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
   const splitCheckboxes = participants
     .map((p) => `<label><input type="checkbox" name="split_with" value="${p.id}" checked> ${p.name}</label>`)
     .join('');
 
-  const oobAttr = oob ? ' hx-swap-oob="true"' : '';
-
-  return `<section id="expenses"${oobAttr}>
-  <h2>Expenses</h2>
-  <ul>${items}</ul>
-  <form hx-post="/trips/${tripId}/expenses" hx-target="#expenses" hx-swap="outerHTML">
+  return `<section id="add-expense"${oobAttr}>
+  <h2>Add expense</h2>
+  <form hx-post="/trips/${tripId}/expenses" hx-target="#recent-expenses" hx-swap="outerHTML">
+    <label>Who paid?
+      <select name="paid_by">${payerOptions}</select>
+    </label>
     <input name="description" placeholder="Description" required>
     <input name="amount" type="number" step="0.01" min="0.01" placeholder="Amount" required>
-    <select name="paid_by">${payerOptions}</select>
-    <fieldset>
+    <fieldset class="split-options">
       <legend>Split with</legend>
-      ${splitCheckboxes}
+      <div class="split-type">
+        <label><input type="radio" name="split_type" value="everyone" checked> Everyone</label>
+        <label><input type="radio" name="split_type" value="custom"> Custom</label>
+      </div>
+      <div class="custom-participants">
+        ${splitCheckboxes}
+      </div>
     </fieldset>
-    <button type="submit">Add expense</button>
+    <button type="submit">Add</button>
   </form>
 </section>`;
 }
 
+function renderRecentExpensesSection(tripId: string, expenses: Expense[], participants: Participant[]): string {
+  const byId = new Map(participants.map((p) => [p.id, p.name]));
+  const items = expenses
+    .map((e) => {
+      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
+      return `<li>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</li>`;
+    })
+    .join('');
+
+  return (
+    items &&
+    `<section id="recent-expenses">
+  <h2>Recent expenses</h2>
+  <ul>${items || '<li class="empty">No expenses yet</li>'}</ul>
+  <a class="view-all" href="/trips/${tripId}/expenses">View all →</a>
+</section>`
+  );
+}
+
+function renderParticipantsBar(tripId: string, participants: Participant[]): string {
+  const names = participants.map((p) => p.name).join(', ');
+  return `<section class="participants-bar">
+  <span>${names || 'No participants yet'}</span>
+  <a href="/trips/${tripId}/participants">Add</a>
+</section>`;
+}
+
+// ---- All expenses page ----
+
+function renderAllExpensesPage(tripId: string, trip: TripData, participants: Participant[], expenses: Expense[]): string {
+  const byId = new Map(participants.map((p) => [p.id, p.name]));
+  const items = expenses
+    .map((e) => {
+      const splitNames = e.splits.map((id) => byId.get(id) ?? '?').join(', ');
+      return `<li>${e.description} — ${formatCents(e.amount_cents)} paid by ${byId.get(e.paid_by) ?? '?'} (split: ${splitNames})</li>`;
+    })
+    .join('');
+
+  return pageShell(
+    `${trip.name} · Expenses`,
+    `<a class="back-link" href="/trips/${tripId}">← ${trip.name}</a>
+  <h1>All expenses</h1>
+  <section>
+    <ul>${items || '<li class="empty">No expenses yet</li>'}</ul>
+  </section>`,
+  );
+}
+
+// ---- Participants edit page ----
+
+function renderParticipantsEditPage(tripId: string, trip: TripData, participants: Participant[]): string {
+  return pageShell(
+    `${trip.name} · People`,
+    `<a class="back-link" href="/trips/${tripId}">← ${trip.name}</a>
+  <h1>People</h1>
+  ${renderParticipantsEditSection(tripId, participants)}`,
+  );
+}
+
+function renderParticipantsEditSection(tripId: string, participants: Participant[]): string {
+  const items = participants.map((p) => `<li>${p.name}</li>`).join('');
+  return `<section id="participants">
+  <ul>${items || '<li class="empty">No participants yet</li>'}</ul>
+  <form hx-post="/trips/${tripId}/participants" hx-target="#participants" hx-swap="outerHTML">
+    <input name="name" placeholder="Name" required autofocus>
+    <button type="submit">Add person</button>
+  </form>
+</section>`;
+}
+
+// ---- Settlements ----
+
 function renderSettlementsSection(settlements: Settlement[], participants: Participant[], oob: boolean): string {
   const byId = new Map(participants.map((p) => [p.id, p.name]));
-
   const content =
     settlements.length === 0
       ? '<p>All settled up!</p>'
-      : `<ul>${settlements.map((s) => `<li>${byId.get(s.from_id)} owes ${byId.get(s.to_id)} ${formatCents(s.amount_cents)}</li>`).join('')}</ul>`;
+      : `<ul>${settlements.map((s) => `<li><span>${byId.get(s.from_id)} → ${byId.get(s.to_id)}</span><span>${formatCents(s.amount_cents)}</span></li>`).join('')}</ul>`;
 
-  // oob=true lets HTMX swap this element out-of-band alongside another primary swap
   const oobAttr = oob ? ' hx-swap-oob="true"' : '';
-
   return `<section id="settlements"${oobAttr}>
   <h2>Settlements</h2>
   ${content}

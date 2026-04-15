@@ -76,9 +76,39 @@ export class Trip extends DurableObject {
     return this.sql.exec(`SELECT id, name, created_at FROM trip LIMIT 1`).one() as unknown as TripData;
   }
 
+  getRecentExpenses(limit: number): Expense[] {
+    const rows = this.sql
+      .exec(
+        `SELECT id, description, amount_cents, paid_by, created_at
+         FROM expenses
+         ORDER BY created_at DESC
+         LIMIT ?`,
+        limit,
+      )
+      .toArray() as unknown as Omit<Expense, 'splits'>[];
+
+    return rows.map((expense) => {
+      const splits = this.sql
+        .exec(`SELECT participant_id FROM expense_splits WHERE expense_id = ?`, expense.id)
+        .toArray()
+        .map((r) => (r as { participant_id: number }).participant_id);
+      return { ...expense, splits };
+    });
+  }
+
   getTrip(): TripData | null {
     const rows = this.sql.exec(`SELECT id, name, created_at FROM trip LIMIT 1`).toArray();
     return rows.length > 0 ? (rows[0] as unknown as TripData) : null;
+  }
+
+  getTripSummary(previewCount: number): { trip: TripData | null; participantPreview: string[]; participantCount: number } {
+    const trip = this.getTrip();
+    const participantPreview = this.sql
+      .exec(`SELECT name FROM participants ORDER BY id LIMIT ?`, previewCount)
+      .toArray()
+      .map((r) => (r as { name: string }).name);
+    const { total: participantCount } = this.sql.exec(`SELECT COUNT(*) as total from participants`).one() as unknown as { total: number };
+    return { trip, participantPreview, participantCount };
   }
 
   // ---- Participants ----

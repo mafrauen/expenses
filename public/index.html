@@ -3,41 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hello, World!</title>
+    <title>Shared Expense Tracker</title>
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <h1 id="heading"></h1>
-    <p>This page comes from a static asset stored at `public/index.html` as configured in `wrangler.jsonc`.</p>
-    <form action="/trips" method="POST">
-      <label>
-        Trip Name:
-        <input name="name" type="text" placeholder="Best weekend ever" />
-      </label>
-      <button>Make it</button>
-    </form>
+    <h1 id="heading">Expense Tracker</h1>
+
+    <h2>Your trips</h2>
     <div id="trips"></div>
-    <!-- <script> -->
-    <!--   fetch('/message') -->
-    <!--     .then((resp) => resp.text()) -->
-    <!--     .then((text) => { -->
-    <!--       const h1 = document.getElementById('heading'); -->
-    <!--       h1.textContent = text; -->
-    <!--     }); -->
-    <!-- </script> -->
+
+    <div id="new-trip-form"></div>
+
+    <script src="https://unpkg.com/htmx.org@2/dist/htmx.min.js"></script>
     <script>
       const existing = window.localStorage.getItem('trips');
-      if (existing) {
-        fetch(
-          `/trips?${existing
+      const query = existing
+        ? existing
             .split(',')
             .map((t) => `id=${t}`)
-            .join('&')}`,
-        )
-          .then((response) => response.text())
-          .then((text) => {
-            document.getElementById('trips').innerHTML = text;
-          });
-      }
+            .join('&')
+        : '';
+      htmx.ajax('GET', `/trips?${query}`, { target: '#trips', swap: 'innerHTML' });
     </script>
   </body>
 </html>
